@@ -1,4 +1,4 @@
-# Kimmyra Retail – halaman pembungkus
+# Kimmyra Modest Hub – halaman pembungkus
 
 Halaman statis untuk `https://app.kimmyra.com` (GitHub Pages) yang memuat web app Apps Script dalam satu layar penuh,
 dengan nama & ikon untuk "Tambah ke Layar Utama". Tidak berisi data apa pun.
