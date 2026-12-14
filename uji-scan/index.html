@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Uji scan hangtag</title>
+<meta name="theme-color" content="#171717">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Uji scan">
+<link rel="icon" type="image/png" href="../icon-192.png">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0 auto; max-width: 520px; padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px)); background: #efece6; color: #171717; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
+  p { margin: 4px 0 12px; color: #5f5e5d; }
+  .cam { position: relative; height: 46vh; min-height: 240px; border-radius: 20px; overflow: hidden; background: #26221e; }
+  video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .frame { position: absolute; inset: 28% 6%; border: 3px solid #fff; border-radius: 16px; pointer-events: none; }
+  .frame.hit { border-color: #6fd08c; background: rgba(111, 208, 140, .25); }
+  button { min-height: 48px; padding: 0 20px; border-radius: 24px; border: 1px solid #171717; background: #171717; color: #fff; font: inherit; font-weight: 600; }
+  button.alt { background: #fff; color: #171717; border-color: #d6d1c7; }
+  button:focus-visible { outline: 3px solid #a8512f; outline-offset: 2px; }
+  .start { position: absolute; inset: 0; margin: auto; width: max-content; height: 48px; background: #fff; color: #171717; }
+  #torch { position: absolute; right: 12px; top: 12px; }
+  #status { min-height: 24px; margin: 12px 0; color: #171717; }
+  #status.err { color: #9b2c12; }
+  ul { list-style: none; margin: 0 0 16px; padding: 0 16px; background: #fff; border-radius: 20px; }
+  li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid #e8e4dc; }
+  li:first-child { border-top: 0; }
+  li b { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
+  li small { color: #5f5e5d; font-size: 14px; }
+  li .n { font-size: 20px; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Uji scan hangtag</h1>
+<p>Hanya untuk mencoba kamera. Tidak ada yang disimpan dan stok tidak berubah.</p>
+<div class="cam">
+  <video id="video" playsinline muted></video>
+  <div class="frame" id="frame" hidden></div>
+  <button id="torch" class="alt" hidden aria-pressed="false">Senter</button>
+  <button id="start" class="start">Nyalakan kamera</button>
+</div>
+<div id="status" role="status">Tekan tombol, lalu izinkan kamera.</div>
+<div id="hasil" hidden>
+  <h2>Yang terbaca</h2>
+  <ul id="list"></ul>
+  <button id="copy">Salin hasil</button>
+</div>
+<script src="zxing-reader-3.1.8.js"></script>
+<script>
+  var $ = function (id) { return document.getElementById(id); };
+  var video = $('video'), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  var found = [];            // {text, format, n}
+  var last = { text: '', seen: 0 }, track = null, running = false, camInfo = '';
+  var LEPAS = 1000;          // kode yang sama baru dihitung lagi setelah hilang dari kamera selama ini (ms)
+
+  ZXingWASM.prepareZXingModule({ overrides: { locateFile: function (p, prefix) { return /\.wasm$/.test(p) ? 'zxing-reader-3.1.8.wasm' : prefix + p; } } });
+
+  function status(t, err) { $('status').textContent = t; $('status').className = err ? 'err' : ''; }
+
+  function pesanGagal(e) {
+    if (e.name === 'NotAllowedError') return 'Izin kamera ditolak. Izinkan kamera untuk app.kimmyra.com di pengaturan browser, lalu coba lagi.';
+    if (e.name === 'NotFoundError') return 'Kamera tidak ditemukan di perangkat ini.';
+    if (e.name === 'NotReadableError') return 'Kamera sedang dipakai aplikasi lain. Tutup aplikasi itu, lalu coba lagi.';
+    return 'Kamera gagal dibuka: ' + e.name + ' ' + e.message;
+  }
+
+  async function mulai() {
+    $('start').hidden = true;
+    status('Membuka kamera…');
+    try {
+      if (!navigator.mediaDevices) throw new Error('browser ini tidak mendukung kamera');
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      track = stream.getVideoTracks()[0];
+      track.onended = function () { berhenti('Kamera berhenti. Nyalakan lagi.'); };
+      video.srcObject = stream;
+      await video.play();
+      status('Menyiapkan pembaca barcode…');
+      await ZXingWASM.prepareZXingModule({ fireImmediately: true });
+    } catch (e) { berhenti(pesanGagal(e), true); return; }
+    camInfo = video.videoWidth + 'x' + video.videoHeight;
+    $('frame').hidden = false;
+    var caps = track.getCapabilities ? track.getCapabilities() : {};
+    $('torch').hidden = !caps.torch;
+    status('Arahkan barcode ke dalam kotak.');
+    running = true;
+    baca();
+  }
+
+  function berhenti(pesan, err) {
+    running = false;
+    if (track) { track.onended = null; track.stop(); track = null; }
+    $('frame').hidden = $('torch').hidden = true;
+    $('start').hidden = false;
+    status(pesan, err);
+  }
+
+  // Potong persis bagian video di dalam kotak putih (video tampil object-fit: cover).
+  function potong() {
+    var v = video.getBoundingClientRect(), f = $('frame').getBoundingClientRect();
+    var s = Math.max(v.width / video.videoWidth, v.height / video.videoHeight);
+    var w = Math.round(f.width / s), h = Math.round(f.height / s);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ctx.drawImage(video, (video.videoWidth - w) / 2, (video.videoHeight - h) / 2, w, h, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h);
+  }
+
+  async function baca() {
+    if (!running) return;
+    try {
+      if (video.readyState >= 2 && video.videoWidth) {
+        var r = await ZXingWASM.readBarcodes(potong(), { maxNumberOfSymbols: 1 });
+        if (running && r[0] && r[0].text) terbaca(r[0].text, r[0].format);
+      }
+    } catch (e) { berhenti('Pembaca barcode gagal: ' + e.message, true); return; }
+    setTimeout(baca, 60);
+  }
+
+  function terbaca(text, format) {
+    var now = performance.now();
+    var baru = text !== last.text || now - last.seen > LEPAS;
+    last = { text: text, seen: now };
+    if (!baru) return;
+    var i = found.findIndex(function (x) { return x.text === text && x.format === format; });
+    var it = i < 0 ? { text: text, format: format, n: 0 } : found.splice(i, 1)[0];
+    it.n++;
+    found.unshift(it);
+    $('frame').classList.add('hit');
+    setTimeout(function () { $('frame').classList.remove('hit'); }, 350);
+    status('Terbaca: ' + text);
+    tampil();
+  }
+
+  function el(tag, text, cls) { var e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; }
+  function tampil() {
+    $('hasil').hidden = false;
+    $('list').replaceChildren.apply($('list'), found.map(function (x) {
+      var li = document.createElement('li'), kiri = document.createElement('div');
+      kiri.append(el('b', x.text), el('small', x.format));
+      li.append(kiri, el('span', x.n + '×', 'n'));
+      return li;
+    }));
+  }
+
+  $('start').onclick = mulai;
+  $('torch').onclick = async function () {
+    var on = this.getAttribute('aria-pressed') !== 'true';
+    try { await track.applyConstraints({ advanced: [{ torch: on }] }); this.setAttribute('aria-pressed', on); this.textContent = on ? 'Matikan senter' : 'Senter'; }
+    catch (e) { status('Senter tidak bisa dinyalakan di HP ini.', true); }
+  };
+  $('copy').onclick = async function () {
+    var t = 'Uji scan hangtag\n' + found.map(function (x) { return '[' + x.text + '] ' + x.format + ', ' + x.n + 'x'; }).join('\n') + '\nKamera ' + camInfo + '\n' + navigator.userAgent;
+    try { await navigator.clipboard.writeText(t); status('Hasil disalin. Tempel di WhatsApp.'); }
+    catch (e) { status('Gagal menyalin. Kirim screenshot saja.', true); }
+  };
+  document.addEventListener('visibilitychange', function () { if (document.hidden && running) berhenti('Kamera dimatikan. Nyalakan lagi.'); });
+</script>
+</body>
+</html>
