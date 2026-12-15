@@ -26,9 +26,10 @@
 <script>
   // Alamat web app Apps Script (deployment live, berakhiran /exec). Diisi saat go-live.
   var APP_URL = 'https://script.google.com/macros/s/AKfycbxXpz0_hPlwGFHX8vzEnHVL-2HdEucxdHoWmYliESBO4PeFrDthBbe32mhz8Lyb38jRVw/exec';
-  if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(APP_URL)) {
+  var LOKAL = location.hostname === 'localhost' && new URLSearchParams(location.search).get('app'); // uji di komputer: ?app=http://localhost:8787
+  if (LOKAL || /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(APP_URL)) {
     var f = document.createElement('iframe');
-    f.src = APP_URL;
+    f.src = LOKAL || APP_URL;
     f.title = 'Kimmyra Modest Hub';
     f.allow = 'clipboard-read; clipboard-write';
     document.body.appendChild(f);
@@ -36,5 +37,6 @@
     document.body.innerHTML = '<div class="msg"><div><img src="icon-192.png" alt=""><h1>Kimmyra Modest Hub</h1><p>Aplikasi belum aktif. Hubungi admin.</p></div></div>';
   }
 </script>
+<script src="scan.js"></script>
 </body>
 </html>

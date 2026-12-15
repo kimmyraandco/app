@@ -74,7 +74,7 @@
     <div id="info"></div>
   </div>
 </div>
-<script src="zxing-reader-3.1.8.js"></script>
+<script src="../zxing/zxing-reader-3.1.8.js"></script>
 <script>
   var $ = function (id) { return document.getElementById(id); };
   var video = $('video'), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -84,7 +84,7 @@
   var track = null, running = false, camInfo = '', kamera = [], ke = 0, zoomNow = 0, caps = {}, markTimer, hintTimer;
   var HINT = 'Arahkan kamera ke barcode';
 
-  ZXingWASM.prepareZXingModule({ overrides: { locateFile: function (p, prefix) { return /\.wasm$/.test(p) ? 'zxing-reader-3.1.8.wasm' : prefix + p; } } });
+  ZXingWASM.prepareZXingModule({ overrides: { locateFile: function (p, prefix) { return /\.wasm$/.test(p) ? '../zxing/zxing-reader-3.1.8.wasm' : prefix + p; } } });
 
   function hint(t, err) { $('hint').textContent = t; $('hint').className = err ? 'err' : ''; }
 
