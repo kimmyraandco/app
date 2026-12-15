@@ -25,7 +25,10 @@
   button.alt { background: #fff; color: #171717; border-color: #d6d1c7; }
   button:focus-visible { outline: 3px solid #a8512f; outline-offset: 2px; }
   .start { position: absolute; inset: 0; margin: auto; width: max-content; height: 48px; background: #fff; color: #171717; }
-  #torch { position: absolute; right: 12px; top: 12px; }
+  .tools { position: absolute; right: 12px; top: 12px; left: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .tools button { min-height: 44px; padding: 0 14px; font-size: 15px; }
+  #info { margin: -4px 0 12px; color: #5f5e5d; font-size: 14px; overflow-wrap: anywhere; }
+  #copy { margin-top: 4px; }
   #status { min-height: 24px; margin: 12px 0; color: #171717; }
   #status.err { color: #9b2c12; }
   ul { list-style: none; margin: 0 0 16px; padding: 0 16px; background: #fff; border-radius: 20px; }
@@ -42,21 +45,22 @@
 <div class="cam">
   <video id="video" playsinline muted></video>
   <div class="frame" id="frame" hidden></div>
-  <button id="torch" class="alt" hidden aria-pressed="false">Senter</button>
+  <div class="tools"><button id="zoom" class="alt" hidden></button><button id="ganti" class="alt" hidden>Ganti kamera</button><button id="torch" class="alt" hidden aria-pressed="false">Senter</button></div>
   <button id="start" class="start">Nyalakan kamera</button>
 </div>
 <div id="status" role="status">Tekan tombol, lalu izinkan kamera.</div>
+<div id="info"></div>
 <div id="hasil" hidden>
   <h2>Yang terbaca</h2>
   <ul id="list"></ul>
-  <button id="copy">Salin hasil</button>
 </div>
+<button id="copy" hidden>Salin hasil</button>
 <script src="zxing-reader-3.1.8.js"></script>
 <script>
   var $ = function (id) { return document.getElementById(id); };
   var video = $('video'), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
   var found = [];            // {text, format, n}
-  var last = { text: '', seen: 0 }, track = null, running = false, camInfo = '';
+  var last = { text: '', seen: 0 }, track = null, running = false, camInfo = '', kamera = [], ke = 0, zoomNow = 0;
   var LEPAS = 1000;          // kode yang sama baru dihitung lagi setelah hilang dari kamera selama ini (ms)
 
   ZXingWASM.prepareZXingModule({ overrides: { locateFile: function (p, prefix) { return /\.wasm$/.test(p) ? 'zxing-reader-3.1.8.wasm' : prefix + p; } } });
@@ -70,24 +74,64 @@
     return 'Kamera gagal dibuka: ' + e.name + ' ' + e.message;
   }
 
+  var caps = {};
+  function bisaFokus(c) { return (c.focusMode || []).indexOf('continuous') >= 0; }
+
+  async function buka(id) {
+    if (track) { track.onended = null; track.stop(); }
+    var v = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    if (id) v.deviceId = { exact: id }; else v.facingMode = { ideal: 'environment' };
+    var stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: v });
+    track = stream.getVideoTracks()[0];
+    track.onended = function () { berhenti('Kamera berhenti. Nyalakan lagi.'); };
+    video.srcObject = stream;
+    await video.play();
+    caps = track.getCapabilities ? track.getCapabilities() : {};
+    if (bisaFokus(caps)) try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+    zoomNow = 0;
+    if (caps.zoom && caps.zoom.max >= 1.5) await setZoom(Math.min(2, caps.zoom.max));
+    $('torch').hidden = !caps.torch;
+    $('torch').setAttribute('aria-pressed', 'false'); $('torch').textContent = 'Senter';
+    tulisInfo();
+  }
+
+  async function setZoom(z) {
+    try { await track.applyConstraints({ advanced: [{ zoom: z }] }); zoomNow = z; } catch (e) {}
+    $('zoom').hidden = !zoomNow;
+    $('zoom').textContent = 'Zoom ' + zoomNow + '×';
+  }
+
+  function tulisInfo() {
+    var s = track.getSettings ? track.getSettings() : {};
+    camInfo = (track.label || 'kamera') + ' · ' + video.videoWidth + 'x' + video.videoHeight +
+      ' · fokus ' + (s.focusMode || (caps.focusMode ? caps.focusMode.join('/') : 'tidak diketahui')) + (zoomNow ? ' · zoom ' + zoomNow + '×' : '');
+    $('info').textContent = 'Kamera: ' + camInfo;
+  }
+
   async function mulai() {
     $('start').hidden = true;
     status('Membuka kamera…');
     try {
       if (!navigator.mediaDevices) throw new Error('browser ini tidak mendukung kamera');
-      var stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-      track = stream.getVideoTracks()[0];
-      track.onended = function () { berhenti('Kamera berhenti. Nyalakan lagi.'); };
-      video.srcObject = stream;
-      await video.play();
+      await buka();
+      // Sebagian HP Android memilih lensa lebar tanpa fokus otomatis: cari lensa belakang yang bisa fokus.
+      kamera = (await navigator.mediaDevices.enumerateDevices()).filter(function (d) { return d.kind === 'videoinput' && !/front|user|depan/i.test(d.label); });
+      ke = Math.max(0, kamera.findIndex(function (d) { return d.deviceId === (track.getSettings ? track.getSettings().deviceId : ''); }));
+      if (caps.focusMode && !bisaFokus(caps)) {
+        for (var i = 0; i < kamera.length; i++) {
+          if (i === ke) continue;
+          await buka(kamera[i].deviceId);
+          if (bisaFokus(caps)) { ke = i; break; }
+        }
+        if (!bisaFokus(caps) && kamera[ke]) await buka(kamera[ke].deviceId);
+      }
+      $('ganti').hidden = kamera.length < 2;
       status('Menyiapkan pembaca barcode…');
       await ZXingWASM.prepareZXingModule({ fireImmediately: true });
     } catch (e) { berhenti(pesanGagal(e), true); return; }
-    camInfo = video.videoWidth + 'x' + video.videoHeight;
     $('frame').hidden = false;
-    var caps = track.getCapabilities ? track.getCapabilities() : {};
-    $('torch').hidden = !caps.torch;
-    status('Arahkan barcode ke dalam kotak.');
+    $('copy').hidden = false;
+    status('Arahkan barcode ke dalam kotak. Jarak sekitar 15–20 cm, jangan terlalu dekat.');
     running = true;
     baca();
   }
@@ -95,7 +139,7 @@
   function berhenti(pesan, err) {
     running = false;
     if (track) { track.onended = null; track.stop(); track = null; }
-    $('frame').hidden = $('torch').hidden = true;
+    $('frame').hidden = $('torch').hidden = $('zoom').hidden = $('ganti').hidden = true;
     $('start').hidden = false;
     status(pesan, err);
   }
@@ -148,13 +192,23 @@
   }
 
   $('start').onclick = mulai;
+  $('ganti').onclick = async function () {
+    ke = (ke + 1) % kamera.length;
+    status('Mengganti kamera…');
+    try { await buka(kamera[ke].deviceId); status('Kamera ' + (ke + 1) + ' dari ' + kamera.length + '. Arahkan barcode ke dalam kotak.'); }
+    catch (e) { berhenti(pesanGagal(e), true); }
+  };
+  $('zoom').onclick = async function () {
+    var z = zoomNow >= Math.min(3, caps.zoom.max) ? Math.max(1, caps.zoom.min) : Math.min(zoomNow + 1, 3, caps.zoom.max);
+    await setZoom(z); tulisInfo();
+  };
   $('torch').onclick = async function () {
     var on = this.getAttribute('aria-pressed') !== 'true';
     try { await track.applyConstraints({ advanced: [{ torch: on }] }); this.setAttribute('aria-pressed', on); this.textContent = on ? 'Matikan senter' : 'Senter'; }
     catch (e) { status('Senter tidak bisa dinyalakan di HP ini.', true); }
   };
   $('copy').onclick = async function () {
-    var t = 'Uji scan hangtag\n' + found.map(function (x) { return '[' + x.text + '] ' + x.format + ', ' + x.n + 'x'; }).join('\n') + '\nKamera ' + camInfo + '\n' + navigator.userAgent;
+    var t = 'Uji scan hangtag\n' + (found.length ? found.map(function (x) { return '[' + x.text + '] ' + x.format + ', ' + x.n + 'x'; }).join('\n') : 'Belum ada yang terbaca') + '\nKamera ' + (ke + 1) + ' dari ' + kamera.length + ': ' + camInfo + '\n' + navigator.userAgent;
     try { await navigator.clipboard.writeText(t); status('Hasil disalin. Tempel di WhatsApp.'); }
     catch (e) { status('Gagal menyalin. Kirim screenshot saja.', true); }
   };
