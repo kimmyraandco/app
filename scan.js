@@ -118,10 +118,11 @@
       var li = document.createElement('li'), kiri = document.createElement('div'), f = x.info;
       if (i === 0) li.className = 'new';
       if (!f) kiri.append(el('b', x.text), el('small', 'Mencari…'));
-      else if (f.dikenal === false) kiri.append(el('b', x.text), el('small', 'Tidak dikenal, tidak ikut dipindah', 'err'));
+      else if (f.dikenal === false) kiri.append(el('b', x.text), el('small', 'Tidak dikenal, tidak dihitung', 'err'));
       else {
         var lebih = f.stok != null && x.n > f.stok;
-        kiri.append(el('b', f.nama), el('small', f.sub), el('small', lebih ? 'Melebihi stok ' + f.lok + ' (' + f.stok + ')' : f.lok + ': ' + f.stok, lebih ? 'err' : ''));
+        kiri.append(el('b', f.nama), el('small', f.sub));
+        if (f.stok != null) kiri.append(el('small', lebih ? 'Melebihi stok ' + f.lok + ' (' + f.stok + ')' : f.lok + ': ' + f.stok, lebih ? 'err' : '')); // opname: stok sengaja tidak dikirim
       }
       li.append(kiri);
       if (!f || f.dikenal !== false) {
